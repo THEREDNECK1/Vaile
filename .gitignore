@@ -1,0 +1,8 @@
+/target
+/build
+/external
+/captures
+*.wav
+*.png
+*.exe
+.vs/

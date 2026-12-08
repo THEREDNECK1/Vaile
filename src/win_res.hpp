@@ -1,0 +1,5 @@
+#pragma once
+
+namespace vaile::res {
+const unsigned char* get_rcdata_bytes(int res_id, int& out_size);
+}
