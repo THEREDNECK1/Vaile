@@ -623,6 +623,7 @@ int main(int argc, char** argv) {
     float log_timer_s = 0.0f;
     vaile::MelodicSpectrogram spectrogram;
     std::string last_png_msg;
+    bool mouse_crank_armed = false;
 
     while (!WindowShouldClose()) {
         const float dt_ui = std::min(GetFrameTime(), 0.02f);
@@ -837,14 +838,20 @@ int main(int argc, char** argv) {
             const float bx = bot_card.x + 16.0f;
             const bool is_running = snapshot.ignition_on && snapshot.rpm >= 300.0f && !snapshot.starter_engaged;
             const Rectangle b_start{bx, by, 108.0f, 26.0f};
+            if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                mouse_crank_armed = false;
+            }
             if (is_running) {
+                mouse_crank_armed = false;
                 if (ui_btn(fonts, b_start, "KILL [K]", Color{68, 24, 32, 255}, Color{98, 32, 42, 255}, Color{239, 68, 68, 220}, Color{254, 202, 202, 255}, 14.5f)
                     || IsKeyPressed(KEY_K)) {
                     audio.set_ignition(false);
                 }
             } else {
-                const bool mouse_start = IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), b_start);
-                const bool cranking = IsKeyDown(KEY_S) || mouse_start;
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), b_start)) {
+                    mouse_crank_armed = true;
+                }
+                const bool cranking = IsKeyDown(KEY_S) || (mouse_crank_armed && IsMouseButtonDown(MOUSE_BUTTON_LEFT));
                 audio.set_starter(cranking);
                 ui_btn(fonts, b_start, cranking ? "CRANKING..." : "START [S]",
                     cranking ? Color{220, 120, 20, 255} : Color{22, 101, 52, 255},
@@ -852,6 +859,7 @@ int main(int argc, char** argv) {
                     cranking ? Color{251, 191, 36, 255} : Color{74, 222, 128, 220}, WHITE, 14.5f);
             }
             if (IsKeyPressed(KEY_K)) {
+                mouse_crank_armed = false;
                 audio.set_ignition(false);
             }
 
