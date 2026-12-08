@@ -1,6 +1,6 @@
 # Vaile-Sim
 
-**GitHub:** https://github.com/THEREDNECK1/-Vail-
+**GitHub:** https://github.com/THEREDNECK1/Vaile
 
 Real-time **1D compressible exhaust gas dynamics** and **SM57 cardioid acoustic synthesizer** for a race-tuned **45° Harley-Davidson Evo V-Twin**, paired with an industrial CAD visualization bench and standalone Windows installer.
 
