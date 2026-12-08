@@ -533,9 +533,9 @@ public:
             const float over_t = std::clamp((rpm - (rev_limit - 250.0f)) / 250.0f, 0.0f, 1.0f);
             tau_friction += (over_t * over_t) * (is_v8 ? 220.0f : 60.0f) + std::max(rpm - rev_limit, 0.0f) * (is_v8 ? 0.8f : 0.2f);
         }
-        // Smoothly taper friction to zero at 0 rad/s and apply 12V starter motor cranking torque
+        // Smoothly taper friction to zero at 0 rad/s and apply geared 12V starter motor torque (~240 Nm stall at crank)
         tau_friction *= std::tanh(omega_ / 4.0f);
-        const float tau_starter = starter_engaged ? std::max(0.0f, 44.0f * (1.0f - omega_ / 34.0f)) : 0.0f;
+        const float tau_starter = starter_engaged ? (240.0f * std::clamp(1.0f - omega_ / 28.0f, 0.0f, 1.0f)) : 0.0f;
         constexpr float rev_cut_hi = 7500.0f;
         constexpr float rev_cut_lo = 7320.0f;
         if (rpm >= rev_cut_hi) {
