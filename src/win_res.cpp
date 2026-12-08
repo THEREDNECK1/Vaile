@@ -6,6 +6,8 @@
 #endif
 #include <windows.h>
 
+#include <shellapi.h>
+
 namespace vaile::res {
 const unsigned char* get_rcdata_bytes(int res_id, int& out_size) {
     out_size = 0;
@@ -19,6 +21,12 @@ const unsigned char* get_rcdata_bytes(int res_id, int& out_size) {
     out_size = static_cast<int>(sz);
     return static_cast<const unsigned char*>(ptr);
 }
+
+void open_file(const char* path) {
+    if (path && path[0] != '\0') {
+        ShellExecuteA(nullptr, "open", path, nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
 }
 #else
 namespace vaile::res {
@@ -26,5 +34,6 @@ const unsigned char* get_rcdata_bytes(int, int& out_size) {
     out_size = 0;
     return nullptr;
 }
+void open_file(const char*) {}
 }
 #endif

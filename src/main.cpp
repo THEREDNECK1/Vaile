@@ -812,10 +812,14 @@ int main(int argc, char** argv) {
             spectrogram.frozen = !spectrogram.frozen;
         }
         if (ui_btn(fonts, btn_save, "SAVE 60S PNG", Color{28, 35, 50, 255}, Color{38, 48, 68, 255}, Color{59, 130, 246, 200}, Color{96, 165, 250, 255}, 13.5f)) {
-            spectrogram.export_png("harley", snapshot.rpm, &last_png_msg);
+            if (spectrogram.export_png("harley", snapshot.rpm, &last_png_msg)) {
+                vaile::res::open_file(last_png_msg.c_str());
+            } else {
+                last_png_msg = "PNG EXPORT FAILED";
+            }
         }
         if (!last_png_msg.empty()) {
-            fonts.text(last_png_msg.c_str(), spec_card.x + 430.0f, spec_card.y + 7.0f, 13.0f, Color{74, 222, 128, 255}, FontRole::Body);
+            fonts.text(last_png_msg.c_str(), spec_card.x + 480.0f, spec_card.y + 7.0f, 12.5f, Color{74, 222, 128, 255}, FontRole::Body);
         }
         spectrogram.draw(Rectangle{spec_card.x + 14.0f, spec_card.y + 36.0f, spec_card.width - 28.0f, spec_card.height - 48.0f}, "harley", snapshot.rpm);
 

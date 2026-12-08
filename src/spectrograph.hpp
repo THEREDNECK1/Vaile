@@ -135,10 +135,19 @@ public:
     }
 
     bool export_png(const char* preset_tag, float rpm, std::string* out_path = nullptr) const {
-        std::filesystem::create_directories("captures");
+        std::string dir = "captures";
+#ifdef _WIN32
+        if (const char* up = std::getenv("USERPROFILE")) {
+            if (up[0] != '\0') {
+                dir = std::string(up) + "\\Pictures\\Vaile-Sim";
+            }
+        }
+#endif
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
         const std::time_t now = std::time(nullptr);
-        char path[192]{};
-        std::snprintf(path, sizeof(path), "captures/sm57_melodic_%s_%lld.png", preset_tag, static_cast<long long>(now));
+        char path[320]{};
+        std::snprintf(path, sizeof(path), "%s/sm57_melodic_%s_%lld.png", dir.c_str(), preset_tag, static_cast<long long>(now));
 
         // Unroll circular buffer into chronological Image with margins for axes & header
         constexpr int ML = 48, MR = 16, MT = 28, MB = 24;

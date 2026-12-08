@@ -235,15 +235,17 @@ public:
             spark_cut = rev_cut_active;
         }
 
-        // Fast race Wiebe combustion heat release (2 deg to 38 deg ATDC) for crisp 7,500 RPM power
+        // Fast race Wiebe combustion heat release (faster squish burn & higher Otto efficiency at high CR)
         if (!spark_cut && crank_deg >= 2.0f && crank_deg <= 38.0f) {
             const float theta_since_ign = crank_deg - 2.0f;
-            const float x = std::clamp(theta_since_ign / 30.0f, 0.0f, 1.0f);
+            const float burn_dur = std::clamp(34.0f - (cr - 8.0f) * 2.0f, 22.0f, 36.0f);
+            const float x = std::clamp(theta_since_ign / burn_dur, 0.0f, 1.0f);
             const float wiebe = 1.0f - std::exp(-5.0f * x * x * x);
 
             constexpr float afr = 13.4f; // race power enrichment
             constexpr float lhv = 44.0e6f;
-            constexpr float eta_comb = 0.74f;
+            const float eta_otto_scale = std::clamp(0.86f + (cr - 10.2f) * 0.042f, 0.76f, 1.04f);
+            const float eta_comb = 0.74f * eta_otto_scale;
             const float q_total = (std::max(m_trapped, 1e-6f) / afr) * lhv * eta_comb * cycle_var;
             const float q_target = q_total * wiebe;
             if (q_target > comb_heat_added) {

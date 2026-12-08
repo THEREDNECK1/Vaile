@@ -626,7 +626,7 @@ public:
     static constexpr ma_uint32 SAMPLE_RATE = 48000;
 
     std::atomic<float> throttle{0.0f};
-    std::atomic<float> compression_ratio{10.2f};
+    std::atomic<float> compression_ratio{HARLEY_SPEC.comp_ratio};
     std::atomic<int> gear_cmd{0};
     std::atomic<float> clutch_cmd{1.0f};
     std::atomic<float> mic_dist_m{0.50f};

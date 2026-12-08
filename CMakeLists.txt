@@ -47,7 +47,7 @@ target_link_libraries(vaile-sim PRIVATE raylib)
 
 if(WIN32)
     target_sources(vaile-sim PRIVATE src/vaile_sim.rc src/win_res.cpp)
-    target_link_libraries(vaile-sim PRIVATE winmm ole32)
+    target_link_libraries(vaile-sim PRIVATE winmm ole32 shell32)
 
     set(VAILE_SIM_EXE_PATH "${CMAKE_CURRENT_BINARY_DIR}/Release/vaile-sim.exe")
     configure_file(
