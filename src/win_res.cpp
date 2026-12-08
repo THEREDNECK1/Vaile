@@ -5,8 +5,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-
 #include <shellapi.h>
+#include <cstdio>
 
 namespace vaile::res {
 const unsigned char* get_rcdata_bytes(int res_id, int& out_size) {
@@ -27,6 +27,14 @@ void open_file(const char* path) {
         ShellExecuteA(nullptr, "open", path, nullptr, nullptr, SW_SHOWNORMAL);
     }
 }
+
+void attach_parent_console() {
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* f = nullptr;
+        freopen_s(&f, "CONOUT$", "w", stdout);
+        freopen_s(&f, "CONOUT$", "w", stderr);
+    }
+}
 }
 #else
 namespace vaile::res {
@@ -35,5 +43,6 @@ const unsigned char* get_rcdata_bytes(int, int& out_size) {
     return nullptr;
 }
 void open_file(const char*) {}
+void attach_parent_console() {}
 }
 #endif

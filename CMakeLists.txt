@@ -34,7 +34,7 @@ if(NOT EXISTS "${MINIAUDIO_PATH}")
     endif()
 endif()
 
-add_executable(vaile-sim src/main.cpp)
+add_executable(vaile-sim WIN32 src/main.cpp)
 target_compile_options(vaile-sim PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/O2 /fp:fast>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O3>
@@ -48,6 +48,7 @@ target_link_libraries(vaile-sim PRIVATE raylib)
 if(WIN32)
     target_sources(vaile-sim PRIVATE src/vaile_sim.rc src/win_res.cpp)
     target_link_libraries(vaile-sim PRIVATE winmm ole32 shell32)
+    set_target_properties(vaile-sim PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup")
 
     set(VAILE_SIM_EXE_PATH "${CMAKE_CURRENT_BINARY_DIR}/Release/vaile-sim.exe")
     configure_file(

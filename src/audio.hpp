@@ -58,6 +58,8 @@ struct SimSnapshot {
     float throttle = 0.032f;
     float compression_ratio = 10.2f;
     bool engine_mode = true;
+    bool ignition_on = true;
+    bool starter_engaged = false;
     int gear = 0;
     float clutch = 1.0f;
     float mph = 0.0f;
@@ -627,6 +629,8 @@ public:
 
     std::atomic<float> throttle{0.0f};
     std::atomic<float> compression_ratio{HARLEY_SPEC.comp_ratio};
+    std::atomic<bool> ignition_cmd{true};
+    std::atomic<bool> starter_cmd{false};
     std::atomic<int> gear_cmd{0};
     std::atomic<float> clutch_cmd{1.0f};
     std::atomic<float> mic_dist_m{0.50f};
@@ -638,6 +642,24 @@ public:
     }
     void set_gear(int g) noexcept { gear_cmd.store(g, std::memory_order_relaxed); }
     void set_clutch(float c) noexcept { clutch_cmd.store(std::clamp(c, 0.0f, 1.0f), std::memory_order_relaxed); }
+    void set_cold_start() noexcept {
+        ignition_cmd.store(false, std::memory_order_relaxed);
+        starter_cmd.store(false, std::memory_order_relaxed);
+        engine_.set_stopped();
+        last_rpm_.store(0.0f, std::memory_order_relaxed);
+    }
+    void set_starter(bool engaged) noexcept {
+        if (engaged) {
+            ignition_cmd.store(true, std::memory_order_relaxed);
+        }
+        starter_cmd.store(engaged, std::memory_order_relaxed);
+    }
+    void set_ignition(bool on) noexcept {
+        ignition_cmd.store(on, std::memory_order_relaxed);
+        if (!on) {
+            starter_cmd.store(false, std::memory_order_relaxed);
+        }
+    }
     [[nodiscard]] float vehicle_mph() const noexcept { return last_mph_.load(std::memory_order_relaxed); }
     [[nodiscard]] int current_gear() const noexcept { return engine_.gear; }
 
@@ -833,6 +855,8 @@ private:
         snap.throttle = self->engine_.throttle;
         snap.compression_ratio = self->engine_.compression_ratio;
         snap.engine_mode = self->engine_.engine_mode;
+        snap.ignition_on = self->engine_.ignition_on;
+        snap.starter_engaged = self->engine_.starter_engaged;
         snap.exhaust_mode = self->engine_.exhaust_mode;
         snap.cadence = self->engine_.cadence;
         snap.env = static_cast<AcousticEnv>(self->env_mode_.load(std::memory_order_relaxed));
@@ -890,6 +914,8 @@ private:
         const float rate = (target_thr > smoothed_throttle_) ? (dt_audio / 0.020f) : (dt_audio / 0.030f);
         smoothed_throttle_ = std::clamp(smoothed_throttle_ + (target_thr - smoothed_throttle_) * std::min(rate, 1.0f), 0.0f, 1.0f);
         engine_.compression_ratio = std::clamp(compression_ratio.load(std::memory_order_relaxed), 8.0f, 13.5f);
+        engine_.ignition_on = ignition_cmd.load(std::memory_order_relaxed);
+        engine_.starter_engaged = starter_cmd.load(std::memory_order_relaxed);
         engine_.throttle = smoothed_throttle_;
         {
             const int max_g = (engine_.cadence == CrankCadence::CROSSPLANE_V8) ? 6 : 5;

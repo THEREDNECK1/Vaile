@@ -365,6 +365,9 @@ int run_shock_tube_verification() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1) {
+        vaile::res::attach_parent_console();
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--verify") {
         return run_shock_tube_verification();
     }
@@ -604,6 +607,7 @@ int main(int argc, char** argv) {
     }
 
     vaile::AudioEngine audio;
+    audio.set_cold_start();
     if (!audio.start()) {
         std::fprintf(stderr, "Warning: could not initialize miniaudio playback device\n");
     }
@@ -710,7 +714,7 @@ int main(int argc, char** argv) {
         DrawLine(0, 56, static_cast<int>(w), 56, Color{34, 41, 56, 255});
         draw_solidcraft_logo(24.0f, 14.0f);
         fonts.text("VAILE-SIM", 62.0f, 15.0f, 25.0f, Color{243, 245, 249, 255}, FontRole::Gagalin);
-        fonts.text("R/SPACE: WOT   UP/DN: Gear   N: Neutral   SHIFT: Clutch   V: Room   F11: Fullscreen",
+        fonts.text("S: Crank/Start   K: Kill   R/SPACE: WOT   UP/DN: Gear   N: Neutral   SHIFT: Clutch   F11: Fullscreen",
             220.0f, 20.0f, 14.0f, Color{148, 163, 184, 255}, FontRole::Body);
 
         auto draw_pill = [&](float rx, float rw, const char* txt, Color bg, Color border, Color fg) {
@@ -831,16 +835,37 @@ int main(int argc, char** argv) {
         {
             const float by = bot_card.y + 12.0f;
             const float bx = bot_card.x + 16.0f;
-            if (ui_btn(fonts, Rectangle{bx, by, 84.0f, 26.0f}, "GEAR - [DN]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f)) {
+            const bool is_running = snapshot.ignition_on && snapshot.rpm >= 300.0f && !snapshot.starter_engaged;
+            const Rectangle b_start{bx, by, 108.0f, 26.0f};
+            if (is_running) {
+                if (ui_btn(fonts, b_start, "KILL [K]", Color{68, 24, 32, 255}, Color{98, 32, 42, 255}, Color{239, 68, 68, 220}, Color{254, 202, 202, 255}, 14.5f)
+                    || IsKeyPressed(KEY_K)) {
+                    audio.set_ignition(false);
+                }
+            } else {
+                const bool mouse_start = IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), b_start);
+                const bool cranking = IsKeyDown(KEY_S) || mouse_start;
+                audio.set_starter(cranking);
+                ui_btn(fonts, b_start, cranking ? "CRANKING..." : "START [S]",
+                    cranking ? Color{220, 120, 20, 255} : Color{22, 101, 52, 255},
+                    cranking ? Color{234, 140, 30, 255} : Color{29, 130, 68, 255},
+                    cranking ? Color{251, 191, 36, 255} : Color{74, 222, 128, 220}, WHITE, 14.5f);
+            }
+            if (IsKeyPressed(KEY_K)) {
+                audio.set_ignition(false);
+            }
+
+            const float gx = bx + 116.0f;
+            if (ui_btn(fonts, Rectangle{gx, by, 82.0f, 26.0f}, "GEAR - [DN]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f)) {
                 audio.shift_gear(-1);
             }
-            if (ui_btn(fonts, Rectangle{bx + 92.0f, by, 84.0f, 26.0f}, "GEAR + [UP]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f)) {
+            if (ui_btn(fonts, Rectangle{gx + 88.0f, by, 82.0f, 26.0f}, "GEAR + [UP]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f)) {
                 audio.shift_gear(+1);
             }
-            if (ui_btn(fonts, Rectangle{bx + 184.0f, by, 92.0f, 26.0f}, "NEUTRAL [N]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f)) {
+            if (ui_btn(fonts, Rectangle{gx + 176.0f, by, 88.0f, 26.0f}, "NEUTRAL [N]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f)) {
                 audio.set_gear(0);
             }
-            const Rectangle b_cl{bx + 284.0f, by, 102.0f, 26.0f};
+            const Rectangle b_cl{gx + 270.0f, by, 98.0f, 26.0f};
             ui_btn(fonts, b_cl, "CLUTCH [SHIFT]", Color{26, 33, 46, 255}, Color{38, 48, 68, 255}, Color{56, 70, 96, 255}, WHITE, 14.0f);
             const bool clutch_in = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) || IsKeyDown(KEY_C) || (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), b_cl));
             audio.set_clutch(clutch_in ? 0.0f : 1.0f);
@@ -850,7 +875,7 @@ int main(int argc, char** argv) {
             fonts.text(
                 TextFormat("%s | %s   |   THR: %3.0f%%   |   P_F: %4.2f BAR   |   P_R: %4.2f BAR   |   CLUTCH: %3.0f%%",
                     mode_str, exh_str, snapshot.throttle * 100.0f, snapshot.p_cyl_f_pa / 100000.0f, snapshot.p_cyl_r_pa / 100000.0f, snapshot.clutch * 100.0f),
-                bx + 404.0f, by + 4.0f, 16.5f, Color{148, 163, 184, 255}, FontRole::Bebas
+                gx + 382.0f, by + 4.0f, 16.0f, Color{148, 163, 184, 255}, FontRole::Bebas
             );
         }
 

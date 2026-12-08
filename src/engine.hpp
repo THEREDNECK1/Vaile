@@ -342,6 +342,8 @@ public:
     float throttle{0.032f};
     float compression_ratio{HARLEY_SPEC.comp_ratio};
     bool engine_mode{true};
+    bool ignition_on{true};
+    bool starter_engaged{false};
 
     // Manual transmission / clutch / vehicle (0 = neutral; clutch 0.0 disengaged .. 1.0 locked)
     int gear{0};
@@ -389,6 +391,14 @@ public:
 
     [[nodiscard]] float vehicle_mph() const noexcept {
         return veh_speed_mps * 2.23694f;
+    }
+
+    void set_stopped() noexcept {
+        reset();
+        rpm = 0.0f;
+        omega_ = 0.0f;
+        ignition_on = false;
+        starter_engaged = false;
     }
 
     void reset() noexcept {
@@ -511,8 +521,8 @@ public:
         }
         const float v = veh_speed_mps;
         const float f_road = 0.015f * dl.mass_kg * 9.81f * std::tanh(v / 0.5f) + 0.5f * 1.2f * dl.cda_m2 * v * std::abs(v);
-        // Catch-only idle air controller (never adds braking above idle_target -> zero hard transition to idle)
-        {
+        // Catch-only idle air controller (only active when ignition is on and running)
+        if (ignition_on && rpm >= 300.0f) {
             const float idle_target = is_v8 ? 740.0f : 900.0f;
             const float kp = is_v8 ? 0.22f : 0.10f;
             const float tau_max = is_v8 ? 65.0f : 25.0f;
@@ -523,6 +533,9 @@ public:
             const float over_t = std::clamp((rpm - (rev_limit - 250.0f)) / 250.0f, 0.0f, 1.0f);
             tau_friction += (over_t * over_t) * (is_v8 ? 220.0f : 60.0f) + std::max(rpm - rev_limit, 0.0f) * (is_v8 ? 0.8f : 0.2f);
         }
+        // Smoothly taper friction to zero at 0 rad/s and apply 12V starter motor cranking torque
+        tau_friction *= std::tanh(omega_ / 4.0f);
+        const float tau_starter = starter_engaged ? std::max(0.0f, 44.0f * (1.0f - omega_ / 34.0f)) : 0.0f;
         constexpr float rev_cut_hi = 7500.0f;
         constexpr float rev_cut_lo = 7320.0f;
         if (rpm >= rev_cut_hi) {
@@ -533,7 +546,7 @@ public:
         if (std::isfinite(tau_gas) && std::isfinite(tau_friction)) {
             if (g == 0) {
                 locked_ = false;
-                omega_ = std::max(omega_ + ((tau_gas - tau_friction) / spec.j_flywheel) * dt, 35.0f);
+                omega_ = std::max(omega_ + ((tau_gas + tau_starter - tau_friction) / spec.j_flywheel) * dt, 0.0f);
                 veh_speed_mps = std::max(v - (f_road / dl.mass_kg) * dt, 0.0f);
             } else {
                 const float g_total = dl.ratios[g - 1] * dl.primary * dl.final_drive;
@@ -548,12 +561,12 @@ public:
                     // Rigid drivetrain: I_total = I_fly + m r^2 / G^2
                     const float i_total = spec.j_flywheel + dl.mass_kg * dl.wheel_r_m * dl.wheel_r_m / (g_total * g_total);
                     const float tau_road = f_road * dl.wheel_r_m / g_total;
-                    omega_ = std::max(omega_ + ((tau_gas - tau_friction - tau_road) / i_total) * dt, 35.0f);
+                    omega_ = std::max(omega_ + ((tau_gas + tau_starter - tau_friction - tau_road) / i_total) * dt, 0.0f);
                     veh_speed_mps = std::max(omega_ * dl.wheel_r_m / g_total, 0.0f);
                 } else {
                     // Progressive slip: torque capacity grows with clutch^2, smooth tanh slip characteristic
                     const float tau_clutch = dl.clutch_cap_nm * clutch * clutch * std::tanh(slip / 6.0f);
-                    omega_ = std::max(omega_ + ((tau_gas - tau_friction - tau_clutch) / spec.j_flywheel) * dt, 35.0f);
+                    omega_ = std::max(omega_ + ((tau_gas + tau_starter - tau_friction - tau_clutch) / spec.j_flywheel) * dt, 0.0f);
                     veh_speed_mps = std::max(v + ((tau_clutch * g_total / dl.wheel_r_m - f_road) / dl.mass_kg) * dt, 0.0f);
                 }
             }
@@ -598,8 +611,9 @@ public:
             front = v8_l[0];
             rear = v8_r[0];
         } else {
-            front.step_thermo(d_deg, dt, eff_throttle, rpm, rng_state_, spec, compression_ratio, 1.5f, rev_limiter_cut_);
-            rear.step_thermo(d_deg, dt, eff_throttle, rpm, rng_state_, spec, compression_ratio, 1.5f, rev_limiter_cut_);
+            const bool spark_off = !ignition_on || rev_limiter_cut_ || (rpm < 165.0f);
+            front.step_thermo(d_deg, dt, eff_throttle, rpm, rng_state_, spec, compression_ratio, 1.5f, spark_off);
+            rear.step_thermo(d_deg, dt, eff_throttle, rpm, rng_state_, spec, compression_ratio, 1.5f, spark_off);
             ex_f = pipe_f.step_segment(dt, BoundaryType::VALVE, front.pressure_pa(spec, compression_ratio), front.temperature_k(), front.last_exh_lift_m, BoundaryType::OPEN_END_ANGE, P_AMB, T_AMB);
             ex_r = pipe_r.step_segment(dt, BoundaryType::VALVE, rear.pressure_pa(spec, compression_ratio), rear.temperature_k(), rear.last_exh_lift_m, BoundaryType::OPEN_END_ANGE, P_AMB, T_AMB);
             front.apply_valve_exchange(ex_f.mdot_left_in, ex_f.hdot_left_in, dt, CylinderUnit::volume_at_deg(front.crank_deg, spec, compression_ratio));
