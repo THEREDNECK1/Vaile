@@ -165,14 +165,18 @@ bool ui_btn(const UiFonts& fonts, Rectangle r, const char* label, Color bg, Colo
     return hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-void draw_harley_cutaway(Rectangle vp, const vaile::SimSnapshot& snap) {
-    const Vector2 crank_c{vp.x + vp.width * 0.5f, vp.y + vp.height * 0.72f};
-    const float sc = std::min(vp.width / 360.0f, vp.height / 260.0f);
+void draw_engine_cutaway(Rectangle vp, const vaile::SimSnapshot& snap) {
+    const bool is_single = (snap.cadence == vaile::CrankCadence::SINGLE_CYL);
+    const bool is_90 = (snap.cadence == vaile::CrankCadence::VTWIN_90);
+    const float half_v_deg = is_single ? 0.0f : (is_90 ? 45.0f : 22.5f);
+
+    const Vector2 crank_c{vp.x + vp.width * (is_single ? 0.42f : 0.50f), vp.y + vp.height * 0.72f};
+    const float sc = std::min(vp.width / 380.0f, vp.height / 260.0f);
     const float crank_r = 21.0f * sc;
     const float rod_len = 74.0f * sc;
 
-    // Derive physical crankpin angle from Front cylinder crank_deg (TDC_F = -22.5 deg)
-    const float crank_deg = snap.crank_f_deg - 22.5f;
+    // Derive physical crankpin angle from Front cylinder crank_deg
+    const float crank_deg = snap.crank_f_deg - half_v_deg;
     const float crank_rad = crank_deg * (std::numbers::pi_v<float> / 180.0f);
     const Vector2 crank_pin{
         crank_c.x + std::sin(crank_rad) * crank_r,
@@ -189,6 +193,36 @@ void draw_harley_cutaway(Rectangle vp, const vaile::SimSnapshot& snap) {
 
     struct RodDraw { Vector2 pin; Color rod_c; };
     std::array<RodDraw, 2> rods{};
+    std::array<Vector2, 2> exh_ports{};
+
+    auto draw_curved_pipe = [&](Vector2 port, float dir_sign, const std::array<vaile::Cell, vaile::NUM_CELLS>& cells) {
+        // Cubic Bezier exhaust header sweeping out of exhaust port and down/back across viewport
+        const Vector2 p0 = port;
+        const Vector2 p1{port.x + dir_sign * 42.0f * sc, port.y - 10.0f * sc};
+        const Vector2 p2{port.x + dir_sign * 78.0f * sc, crank_c.y + 18.0f * sc};
+        const Vector2 p3{std::clamp(port.x + dir_sign * 138.0f * sc, vp.x + 8.0f, vp.x + vp.width - 8.0f), crank_c.y + 34.0f * sc};
+        auto bez = [&](float t) -> Vector2 {
+            const float u = 1.0f - t;
+            return Vector2{
+                u*u*u*p0.x + 3.0f*u*u*t*p1.x + 3.0f*u*t*t*p2.x + t*t*t*p3.x,
+                u*u*u*p0.y + 3.0f*u*u*t*p1.y + 3.0f*u*t*t*p2.y + t*t*t*p3.y
+            };
+        };
+        // Outer metallic pipe casing
+        Vector2 prev_o = bez(0.0f);
+        for (std::size_t i = 1; i <= vaile::NUM_CELLS; ++i) {
+            const Vector2 cur = bez(static_cast<float>(i) / static_cast<float>(vaile::NUM_CELLS));
+            DrawLineEx(prev_o, cur, 12.0f * sc, Color{48, 58, 76, 255});
+            prev_o = cur;
+        }
+        // Live 64-cell CFD pressure wave inside the pipe
+        Vector2 prev_c = bez(0.0f);
+        for (std::size_t i = 0; i < vaile::NUM_CELLS; ++i) {
+            const Vector2 cur = bez(static_cast<float>(i + 1) / static_cast<float>(vaile::NUM_CELLS));
+            DrawLineEx(prev_c, cur, 7.6f * sc, pressure_to_color(cells[i].p));
+            prev_c = cur;
+        }
+    };
 
     auto draw_cyl = [&](int idx, float angle_deg, float cyc_deg, float p_cyl_pa, Color accent) {
         const float angle_rad = angle_deg * (std::numbers::pi_v<float> / 180.0f);
@@ -209,6 +243,8 @@ void draw_harley_cutaway(Rectangle vp, const vaile::SimSnapshot& snap) {
         const float bore_r = 25.0f * sc;
         const float cyl_bot = 52.0f * sc;
         const float cyl_top = 124.0f * sc;
+        exh_ports[idx] = Vector2{crank_c.x + dx * (cyl_top + 10.0f * sc) + px * (bore_r + 7.0f * sc),
+                                 crank_c.y + dy * (cyl_top + 10.0f * sc) + py * (bore_r + 7.0f * sc)};
 
         // Machined cooling fins on outer cylinder barrel
         for (int f = 0; f < 6; ++f) {
@@ -304,11 +340,19 @@ void draw_harley_cutaway(Rectangle vp, const vaile::SimSnapshot& snap) {
         DrawCircleV(wrist, 3.2f * sc, Color{15, 23, 42, 255});
     };
 
-    draw_cyl(0, -22.5f, snap.crank_f_deg, snap.p_cyl_f_pa, Color{59, 130, 246, 255});
-    draw_cyl(1, +22.5f, snap.crank_r_deg, snap.p_cyl_r_pa, Color{236, 72, 153, 255});
+    if (is_single) {
+        draw_cyl(0, 0.0f, snap.crank_f_deg, snap.p_cyl_f_pa, Color{59, 130, 246, 255});
+        draw_curved_pipe(exh_ports[0], +1.0f, snap.cells);
+    } else {
+        draw_cyl(0, -half_v_deg, snap.crank_f_deg, snap.p_cyl_f_pa, Color{59, 130, 246, 255});
+        draw_cyl(1, +half_v_deg, snap.crank_r_deg, snap.p_cyl_r_pa, Color{236, 72, 153, 255});
+        draw_curved_pipe(exh_ports[0], -1.0f, snap.cells);
+        draw_curved_pipe(exh_ports[1], +1.0f, snap.cells_r);
+    }
 
-    // Draw both I-beam connecting rods meeting at shared crankpin
-    for (int i = 0; i < 2; ++i) {
+    // Draw I-beam connecting rod(s) meeting at shared crankpin
+    const int rod_count = is_single ? 1 : 2;
+    for (int i = 0; i < rod_count; ++i) {
         DrawLineEx(crank_pin, rods[i].pin, 6.2f * sc, Color{186, 198, 216, 245});
         DrawLineEx(crank_pin, rods[i].pin, 2.2f * sc, Color{100, 116, 139, 180});
     }
@@ -636,6 +680,15 @@ int main(int argc, char** argv) {
             audio.trigger_puff_or_blip();
         }
         audio.set_space_held(IsKeyDown(KEY_R) || IsKeyDown(KEY_SPACE) || IsKeyDown(KEY_W));
+        if (IsKeyPressed(KEY_ONE)) {
+            audio.set_cadence(vaile::CrankCadence::HARLEY_45);
+        }
+        if (IsKeyPressed(KEY_TWO)) {
+            audio.set_cadence(vaile::CrankCadence::VTWIN_90);
+        }
+        if (IsKeyPressed(KEY_THREE)) {
+            audio.set_cadence(vaile::CrankCadence::SINGLE_CYL);
+        }
         if (IsKeyPressed(KEY_M)) {
             audio.toggle_engine_mode();
         }
@@ -715,33 +768,47 @@ int main(int argc, char** argv) {
         DrawLine(0, 56, static_cast<int>(w), 56, Color{34, 41, 56, 255});
         draw_solidcraft_logo(24.0f, 14.0f);
         fonts.text("VAILE-SIM", 62.0f, 15.0f, 25.0f, Color{243, 245, 249, 255}, FontRole::Gagalin);
-        fonts.text("S: Crank/Start   K: Kill   R/SPACE: WOT   UP/DN: Gear   N: Neutral   SHIFT: Clutch   F11: Fullscreen",
-            220.0f, 20.0f, 14.0f, Color{148, 163, 184, 255}, FontRole::Body);
+        fonts.text("S: Crank   K: Kill   R/SPACE: WOT   UP/DN: Gear   SHIFT: Clutch   1/2/3: Engine   F11: Full",
+            195.0f, 20.0f, 13.5f, Color{148, 163, 184, 255}, FontRole::Body);
 
         auto draw_pill = [&](float rx, float rw, const char* txt, Color bg, Color border, Color fg) {
             const Rectangle pr{rx, 15.0f, rw, 26.0f};
             DrawRectangleRounded(pr, 0.18f, 6, bg);
             DrawRectangleRoundedLinesEx(pr, 0.18f, 6, 1.0f, border);
-            const float tw = fonts.width(txt, 15.5f, FontRole::Bebas);
-            fonts.text(txt, pr.x + (pr.width - tw) * 0.5f, pr.y + 5.0f, 15.5f, fg, FontRole::Bebas);
+            const float tw = fonts.width(txt, 15.0f, FontRole::Bebas);
+            fonts.text(txt, pr.x + (pr.width - tw) * 0.5f, pr.y + 5.0f, 15.0f, fg, FontRole::Bebas);
+            return CheckCollisionPointRec(GetMousePosition(), pr) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
         };
+        const bool is_single_ui = (snapshot.cadence == vaile::CrankCadence::SINGLE_CYL);
+        const bool is_90_ui = (snapshot.cadence == vaile::CrankCadence::VTWIN_90);
+        const bool is_45_ui = !is_single_ui && !is_90_ui;
+        if (draw_pill(w - 548.0f, 96.0f, "1: 45 V-TWIN", is_45_ui ? Color{37, 99, 235, 255} : Color{22, 28, 40, 255}, Color{59, 130, 246, 180}, is_45_ui ? WHITE : Color{148, 163, 184, 255})) {
+            audio.set_cadence(vaile::CrankCadence::HARLEY_45);
+        }
+        if (draw_pill(w - 446.0f, 96.0f, "2: 90 V-TWIN", is_90_ui ? Color{37, 99, 235, 255} : Color{22, 28, 40, 255}, Color{59, 130, 246, 180}, is_90_ui ? WHITE : Color{148, 163, 184, 255})) {
+            audio.set_cadence(vaile::CrankCadence::VTWIN_90);
+        }
+        if (draw_pill(w - 344.0f, 96.0f, "3: SINGLE", is_single_ui ? Color{37, 99, 235, 255} : Color{22, 28, 40, 255}, Color{59, 130, 246, 180}, is_single_ui ? WHITE : Color{148, 163, 184, 255})) {
+            audio.set_cadence(vaile::CrankCadence::SINGLE_CYL);
+        }
         const char* gear_names[] = {"N", "1", "2", "3", "4", "5", "6"};
         const int gi = std::clamp(snapshot.gear, 0, 6);
-        draw_pill(w - 392.0f, 126.0f, "45-DEG HARLEY EVO", Color{22, 28, 40, 255}, Color{38, 48, 66, 255}, Color{148, 163, 184, 255});
-        draw_pill(w - 258.0f, 118.0f, TextFormat("%.0f RPM", snapshot.rpm), Color{22, 28, 40, 255}, Color{59, 130, 246, 150}, Color{96, 165, 250, 255});
+        draw_pill(w - 240.0f, 102.0f, TextFormat("%.0f RPM", snapshot.rpm), Color{22, 28, 40, 255}, Color{59, 130, 246, 150}, Color{96, 165, 250, 255});
         draw_pill(w - 132.0f, 112.0f, TextFormat("GEAR %s | %.0f MPH", gear_names[gi], snapshot.mph), Color{244, 246, 250, 255}, Color{244, 246, 250, 255}, Color{13, 16, 23, 255});
 
         const float mx = 24.0f;
         const float gap = 16.0f;
         const float top_y = 72.0f;
         const float top_h = std::clamp(h * 0.36f, 250.0f, 340.0f);
-        const float eng_w = 390.0f;
+        const float eng_w = 410.0f;
         const float pipe_card_w = std::max(w - 2.0f * mx - eng_w - gap, 320.0f);
 
-        // Left Card: Live 45-deg Harley V-Twin Mechanical Cutaway
+        // Left Card: Live Mechanical Cutaway + Curved CFD Exhaust Header(s)
         const Rectangle eng_card{mx, top_y, eng_w, top_h};
-        draw_cad_card(fonts, eng_card, "45-DEG V-TWIN // LIVE MECHANICAL CUTAWAY");
-        draw_harley_cutaway(Rectangle{eng_card.x + 10.0f, eng_card.y + 34.0f, eng_card.width - 20.0f, eng_card.height - 44.0f}, snapshot);
+        const char* eng_title = is_single_ui ? "601CC SINGLE // LIVE CUTAWAY & HEADER"
+            : (is_90_ui ? "90-DEG V-TWIN // LIVE CUTAWAY & HEADERS" : "45-DEG HARLEY // LIVE CUTAWAY & HEADERS");
+        draw_cad_card(fonts, eng_card, eng_title);
+        draw_engine_cutaway(Rectangle{eng_card.x + 10.0f, eng_card.y + 34.0f, eng_card.width - 20.0f, eng_card.height - 44.0f}, snapshot);
 
         // Right Card: 1D Pipe Pressure P(x,t) + Valve Lift
         const Rectangle pipe_card{mx + eng_w + gap, top_y, pipe_card_w, top_h};
@@ -768,9 +835,11 @@ int main(int argc, char** argv) {
             const float n1 = std::clamp((snapshot.cells[i].p - p_min) / (p_max - p_min), 0.0f, 1.0f);
             DrawLineEx(Vector2{x0, trace_bot - n0 * trace_h}, Vector2{x1, trace_bot - n1 * trace_h}, 2.2f, Color{59, 130, 246, 255});
 
-            const float r0 = std::clamp((snapshot.cells_r[i - 1].p - p_min) / (p_max - p_min), 0.0f, 1.0f);
-            const float r1 = std::clamp((snapshot.cells_r[i].p - p_min) / (p_max - p_min), 0.0f, 1.0f);
-            DrawLineEx(Vector2{x0, trace_bot - r0 * trace_h}, Vector2{x1, trace_bot - r1 * trace_h}, 2.0f, Color{236, 72, 153, 255});
+            if (!is_single_ui) {
+                const float r0 = std::clamp((snapshot.cells_r[i - 1].p - p_min) / (p_max - p_min), 0.0f, 1.0f);
+                const float r1 = std::clamp((snapshot.cells_r[i].p - p_min) / (p_max - p_min), 0.0f, 1.0f);
+                DrawLineEx(Vector2{x0, trace_bot - r0 * trace_h}, Vector2{x1, trace_bot - r1 * trace_h}, 2.0f, Color{236, 72, 153, 255});
+            }
         }
 
         // Stacked 64-cell pipe bars
@@ -778,15 +847,19 @@ int main(int argc, char** argv) {
         fonts.text("FRONT PIPE [BLUE]", px, bar1_y - 14.0f, 12.5f, Color{100, 116, 139, 255}, FontRole::Bebas);
         draw_pipe_bar(snapshot.cells, px, bar1_y, pw, 16.0f, "");
         const float bar2_y = bar1_y + 34.0f;
-        fonts.text("REAR PIPE [PINK]", px, bar2_y - 14.0f, 12.5f, Color{100, 116, 139, 255}, FontRole::Bebas);
-        draw_pipe_bar(snapshot.cells_r, px, bar2_y, pw, 16.0f, "");
+        if (!is_single_ui) {
+            fonts.text("REAR PIPE [PINK]", px, bar2_y - 14.0f, 12.5f, Color{100, 116, 139, 255}, FontRole::Bebas);
+            draw_pipe_bar(snapshot.cells_r, px, bar2_y, pw, 16.0f, "");
+        }
 
         // C2 Valve Lift Curve (0..720 deg)
-        const float lift_top = bar2_y + 34.0f;
+        const float lift_top = is_single_ui ? (bar1_y + 32.0f) : (bar2_y + 34.0f);
         const float lift_h = std::max(pipe_card.y + pipe_card.height - 14.0f - lift_top, 36.0f);
         DrawRectangleRec(Rectangle{px, lift_top, pw, lift_h}, Color{12, 15, 22, 255});
         DrawRectangleLinesEx(Rectangle{px, lift_top, pw, lift_h}, 1.0f, Color{32, 41, 56, 255});
-        fonts.text(TextFormat("C2 EXHAUST LIFT  //  FRONT: %.1f MM  |  REAR: %.1f MM", snapshot.lift_f_m * 1000.0f, snapshot.lift_r_m * 1000.0f),
+        fonts.text(is_single_ui
+            ? TextFormat("C2 EXHAUST LIFT  //  FRONT: %.1f MM", snapshot.lift_f_m * 1000.0f)
+            : TextFormat("C2 EXHAUST LIFT  //  FRONT: %.1f MM  |  REAR: %.1f MM", snapshot.lift_f_m * 1000.0f, snapshot.lift_r_m * 1000.0f),
             px, lift_top - 15.0f, 13.0f, Color{148, 163, 184, 255}, FontRole::Bebas);
         const auto& ui_spec = vaile::HARLEY_SPEC;
         for (int deg = 0; deg < 720; deg += 4) {
@@ -798,10 +871,12 @@ int main(int argc, char** argv) {
         }
         const float fx = px + (snapshot.crank_f_deg / 720.0f) * pw;
         const float fy = lift_top + lift_h - (snapshot.lift_f_m / ui_spec.max_lift_m) * (lift_h - 6.0f);
-        const float rx = px + (snapshot.crank_r_deg / 720.0f) * pw;
-        const float ry = lift_top + lift_h - (snapshot.lift_r_m / ui_spec.max_lift_m) * (lift_h - 6.0f);
         DrawCircleV(Vector2{fx, fy}, 5.0f, Color{59, 130, 246, 255});
-        DrawCircleV(Vector2{rx, ry}, 5.0f, Color{236, 72, 153, 255});
+        if (!is_single_ui) {
+            const float rx = px + (snapshot.crank_r_deg / 720.0f) * pw;
+            const float ry = lift_top + lift_h - (snapshot.lift_r_m / ui_spec.max_lift_m) * (lift_h - 6.0f);
+            DrawCircleV(Vector2{rx, ry}, 5.0f, Color{236, 72, 153, 255});
+        }
 
         // Middle Card: Live 60s Melodic-Range Spectrogram (35 - 1,250 Hz)
         const float spec_card_y = top_y + top_h + 14.0f;
@@ -816,8 +891,9 @@ int main(int argc, char** argv) {
             spectrogram.frozen ? Color{249, 115, 22, 220} : Color{56, 70, 96, 255}, spectrogram.frozen ? ORANGE : WHITE, 13.5f)) {
             spectrogram.frozen = !spectrogram.frozen;
         }
+        const char* spec_tag = is_single_ui ? "single" : (is_90_ui ? "vtwin90" : "harley45");
         if (ui_btn(fonts, btn_save, "SAVE 60S PNG", Color{28, 35, 50, 255}, Color{38, 48, 68, 255}, Color{59, 130, 246, 200}, Color{96, 165, 250, 255}, 13.5f)) {
-            if (spectrogram.export_png("harley", snapshot.rpm, &last_png_msg)) {
+            if (spectrogram.export_png(spec_tag, snapshot.rpm, &last_png_msg)) {
                 vaile::res::open_file(last_png_msg.c_str());
             } else {
                 last_png_msg = "PNG EXPORT FAILED";
@@ -826,7 +902,7 @@ int main(int argc, char** argv) {
         if (!last_png_msg.empty()) {
             fonts.text(last_png_msg.c_str(), spec_card.x + 480.0f, spec_card.y + 7.0f, 12.5f, Color{74, 222, 128, 255}, FontRole::Body);
         }
-        spectrogram.draw(Rectangle{spec_card.x + 14.0f, spec_card.y + 36.0f, spec_card.width - 28.0f, spec_card.height - 48.0f}, "harley", snapshot.rpm);
+        spectrogram.draw(Rectangle{spec_card.x + 14.0f, spec_card.y + 36.0f, spec_card.width - 28.0f, spec_card.height - 48.0f}, spec_tag, snapshot.rpm);
 
         // Bottom Controls, Telemetry & Sliders Card
         const Rectangle bot_card{mx, h - bot_h - 14.0f, w - 2.0f * mx, bot_h};

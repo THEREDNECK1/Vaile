@@ -16,9 +16,11 @@ enum class ExhaustMode : int {
 };
 
 enum class CrankCadence : int {
-    HARLEY_45 = 0,     // 315 deg / 405 deg uneven V-twin (1,340 cc)
+    HARLEY_45 = 0,     // 315 deg / 405 deg uneven 45-deg V-twin (1,202 cc)
     EVEN_360 = 1,      // 360 deg / 360 deg even-fire twin
-    CROSSPLANE_V8 = 2, // 90 deg cross-plane 5.7L (350 ci) V8 (1-8-4-3-6-5-7-2)
+    CROSSPLANE_V8 = 2, // 90 deg cross-plane V8
+    VTWIN_90 = 3,      // 270 deg / 450 deg uneven 90-deg V-twin (1,202 cc)
+    SINGLE_CYL = 4,    // 720 deg single cylinder (601 cc)
 };
 
 struct EngineSpec {
@@ -410,7 +412,8 @@ public:
         omega_ = rpm * (2.0f * std::numbers::pi_v<float> / 60.0f);
         throttle = (cadence == CrankCadence::CROSSPLANE_V8) ? V8_350_SPEC.idle_stop_throttle : HARLEY_SPEC.idle_stop_throttle;
         front.reset_to_ambient(HARLEY_SPEC.evo_deg, HARLEY_SPEC, compression_ratio);
-        const float offset_deg = (cadence == CrankCadence::HARLEY_45) ? 405.0f : 360.0f;
+        const float offset_deg = (cadence == CrankCadence::HARLEY_45) ? 405.0f
+            : ((cadence == CrankCadence::VTWIN_90) ? 450.0f : 360.0f);
         rear.reset_to_ambient(std::fmod(HARLEY_SPEC.evo_deg + offset_deg, 720.0f), HARLEY_SPEC, compression_ratio);
         reset_v8_banks();
         reset_pipes_only();
@@ -442,8 +445,12 @@ public:
             reset_v8_banks();
         } else {
             front.reset_to_ambient(HARLEY_SPEC.evo_deg, HARLEY_SPEC, compression_ratio);
-            const float offset_deg = (cadence == CrankCadence::HARLEY_45) ? 405.0f : 360.0f;
+            const float offset_deg = (cadence == CrankCadence::HARLEY_45) ? 405.0f
+                : ((cadence == CrankCadence::VTWIN_90) ? 450.0f : 360.0f);
             rear.reset_to_ambient(std::fmod(HARLEY_SPEC.evo_deg + offset_deg, 720.0f), HARLEY_SPEC, compression_ratio);
+            if (cadence == CrankCadence::SINGLE_CYL) {
+                pipe_r.reset();
+            }
         }
         blowdown_env_ = 0.0f;
     }
@@ -492,6 +499,7 @@ public:
         }
 
         const bool is_v8 = (cadence == CrankCadence::CROSSPLANE_V8);
+        const bool is_single = (cadence == CrankCadence::SINGLE_CYL);
         const EngineSpec& spec = is_v8 ? V8_350_SPEC : HARLEY_SPEC;
         const float eff_throttle = std::clamp(std::max(throttle, spec.idle_stop_throttle), 0.0f, 1.0f);
 
@@ -500,6 +508,8 @@ public:
             for (int i = 0; i < 4; ++i) {
                 tau_gas += v8_l[i].instantaneous_torque_nm(spec, compression_ratio) + v8_r[i].instantaneous_torque_nm(spec, compression_ratio);
             }
+        } else if (is_single) {
+            tau_gas = front.instantaneous_torque_nm(spec, compression_ratio);
         } else {
             tau_gas = front.instantaneous_torque_nm(spec, compression_ratio) + rear.instantaneous_torque_nm(spec, compression_ratio);
         }
@@ -511,6 +521,9 @@ public:
         float tau_friction = is_v8
             ? (160.0f + 0.08f * omega_ + 0.00010f * omega_ * omega_ + pump_drag)
             : (29.0f + 0.045f * omega_ + 0.000045f * omega_ * omega_ + pump_drag);
+        if (is_single) {
+            tau_friction *= 0.52f;
+        }
         // ---- Manual gearbox / progressive clutch / road load ----
         const DrivelineSpec& dl = is_v8 ? V8_DRIVE : HARLEY_DRIVE;
         clutch += (std::clamp(clutch_target, 0.0f, 1.0f) - clutch) * (dt / (dt + 0.040f));
@@ -610,6 +623,12 @@ public:
             bd_target = step_bank(v8_l, pipe_f, ex_f) + step_bank(v8_r, pipe_r, ex_r);
             front = v8_l[0];
             rear = v8_r[0];
+        } else if (is_single) {
+            const bool spark_off = !ignition_on || rev_limiter_cut_ || (rpm < 165.0f);
+            front.step_thermo(d_deg, dt, eff_throttle, rpm, rng_state_, spec, compression_ratio, 1.5f, spark_off);
+            ex_f = pipe_f.step_segment(dt, BoundaryType::VALVE, front.pressure_pa(spec, compression_ratio), front.temperature_k(), front.last_exh_lift_m, BoundaryType::OPEN_END_ANGE, P_AMB, T_AMB);
+            front.apply_valve_exchange(ex_f.mdot_left_in, ex_f.hdot_left_in, dt, CylinderUnit::volume_at_deg(front.crank_deg, spec, compression_ratio));
+            rear.last_exh_lift_m = 0.0f;
         } else {
             const bool spark_off = !ignition_on || rev_limiter_cut_ || (rpm < 165.0f);
             front.step_thermo(d_deg, dt, eff_throttle, rpm, rng_state_, spec, compression_ratio, 1.5f, spark_off);
